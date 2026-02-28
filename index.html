@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D İç Mimarlık Prototipi</title>
+    <style>
+        /* =========================================
+           TEMEL STİLLER VE RESET
+           ========================================= */
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #1a1a1a;
+            user-select: none; /* Metin seçimini engelle (sürüklerken sorun olmaması için) */
+        }
+
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+            display: block;
+        }
+
+        /* =========================================
+           UI PANELİ (GLASSMORPHISM EFEKTİ)
+           ========================================= */
+        #ui-panel {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            width: 320px;
+            padding: 20px;
+            border-radius: 16px;
+            /* Glassmorphism Ayarları */
+            background: rgba(255, 255, 255, 0.15);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.3);
+            color: #fff;
+            z-index: 10;
+        }
+
+        h1 {
+            margin: 0 0 15px 0;
+            font-size: 1.2rem;
+            font-weight: 600;
+            text-align: center;
+            text-shadow: 1px 1px 2px rgba(0,0,0,0.5);
+        }
+
+        .control-group {
+            margin-bottom: 15px;
+        }
+
+        .control-group label {
+            display: block;
+            margin-bottom: 8px;
+            font-size: 0.9rem;
+            opacity: 0.9;
+        }
+
+        /* Araç Butonları Grid'i */
+        .tools-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+        }
+
+        button {
+            background: rgba(255, 255, 255, 0.2);
+            border: 1px solid rgba(255, 255, 255, 0.4);
+            color: white;
+            padding: 10px;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            font-weight: 500;
+        }
+
+        button:hover {
+            background: rgba(255, 255, 255, 0.3);
+            transform: translateY(-2px);
+        }
+
+        button.active {
+            background: rgba(76, 175, 80, 0.6);
+            border-color: #4CAF50;
+            box-shadow: 0 0 10px rgba(76, 175, 80, 0.4);
+        }
+
+        /* Renk Seçici */
+        input[type="color"] {
+            width: 100%;
+            height: 40px;
+            border: none;
+            border-radius: 8px;
+            background: none;
+            cursor: pointer;
+        }
+        input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+        input[type="color"]::-webkit-color-swatch { border: 1px solid rgba(255,255,255,0.5); border-radius: 8px; }
+
+        /* Tehlike Butonu (Temizle) */
+        #clear-btn {
+            width: 100%;
+            background: rgba(244, 67, 54, 0.4);
+            border-color: rgba(244, 67, 54, 0.6);
+            margin-top: 10px;
+        }
+        #clear-btn:hover { background: rgba(244, 67, 54, 0.6); }
+
+        .instructions {
+            margin-top: 15px;
+            font-size: 0.8rem;
+            opacity: 0.8;
+            line-height: 1.4;
+            background: rgba(0,0,0,0.2);
+            padding: 10px;
+            border-radius: 8px;
+        }
+        
+        #delete-btn {
+            width: 100%;
+            background: rgba(255, 152, 0, 0.4);
+            border-color: rgba(255, 152, 0, 0.6);
+            margin-top: 10px;
+            display: none; /* Sadece bir obje seçiliyken görünür olacak */
+        }
+        #delete-btn:hover { background: rgba(255, 152, 0, 0.6); }
+
+    </style>
+</head>
+<body>
+
+    <!-- UI Paneli -->
+    <div id="ui-panel">
+        <h1>3D Ev Tasarımı</h1>
+        
+        <div class="control-group">
+            <label>Eşya Tipi Seçin:</label>
+            <div class="tools-grid">
+                <button class="tool-btn active" data-type="masa">Masa</button>
+                <button class="tool-btn" data-type="sandalye">Sandalye</button>
+                <button class="tool-btn" data-type="yatak">Yatak</button>
+                <button class="tool-btn" data-type="dolap">Dolap</button>
+            </div>
+        </div>
+
+        <div class="control-group">
+            <label>Eşya Rengi:</label>
+            <input type="color" id="color-picker" value="#8b5a2b">
+        </div>
+
+        <button id="delete-btn">Seçili Eşyayı Sil</button>
+        <button id="clear-btn">Tüm Sahneyi Temizle</button>
+
+        <div class="instructions">
+            <b>Sol Tık (Zemin):</b> Yeni eşya ekle.<br>
+            <b>Sol Tık (Eşya):</b> Eşyayı seç.<br>
+            <b>Basılı Tut & Sürükle:</b> Seçili eşyayı taşı.<br>
+            <b>Sağ Tık / Tekerlek:</b> Kamerayı döndür/yaklaş.
+        </div>
+    </div>
+
+    <!-- 3D Sahne Konteyneri -->
+    <div id="canvas-container"></div>
+
+    <!-- ES Modules ile Three.js Import (CDN) -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        /* ==========================================================
+           1. DEĞİŞKENLER VE DURUM (STATE) YÖNETİMİ
+           ========================================================== */
+        let scene, camera, renderer, controls;
+        let floor, walls = [];
+        let furnitureArray = []; // Sahnede bulunan eşyaların listesi (Raycaster için)
+        
+        // Etkileşim durumları
+        let currentType = 'masa';
+        let currentColor = '#8b5a2b';
+        let selectedObject = null;
+        let draggedObject = null;
+        let selectionHelper = null; // Seçili objenin etrafındaki kutu
+        
+        // Raycaster (Işın gönderme) bileşenleri
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+        const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0); // Y=0 düzlemi (Zemin)
+        const planeIntersect = new THREE.Vector3(); // Sürüklerken kesişim noktasını tutar
+        let dragOffset = new THREE.Vector3(); // Tıklanan nokta ile objenin merkezi arasındaki fark
+
+        // UI Elementleri
+        const uiPanel = document.getElementById('ui-panel');
+        const toolBtns = document.querySelectorAll('.tool-btn');
+        const colorPicker = document.getElementById('color-picker');
+        const clearBtn = document.getElementById('clear-btn');
+        const deleteBtn = document.getElementById('delete-btn');
+
+        /* ==========================================================
+           2. BAŞLATMA (INITIALIZATION)
+           ========================================================== */
+        init();
+        animate();
+
+        function init() {
+            // -- Sahne --
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color('#cce0ff'); // Açık gökyüzü rengi
+            scene.fog = new THREE.FogExp2('#cce0ff', 0.02); // Derinlik hissi için hafif sis
+
+            // -- Kamera --
+            camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+            camera.position.set(5, 5, 5); // Odaya çaprazdan bakış
+
+            // -- Renderer --
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.shadowMap.enabled = true; // Gölgeleri aktif et
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap; // Yumuşak gölgeler
+            document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+            // -- Kontroller (OrbitControls) --
+            controls = new OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true; // Daha yumuşak kamera hareketleri
+            controls.dampingFactor = 0.05;
+            controls.maxPolarAngle = Math.PI / 2 - 0.01; // Zemin altına inilmesini engelle
+
+            // -- Işıklandırma --
+            // 1. Ortam Işığı (Genel aydınlanma)
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+            scene.add(ambientLight);
+
+            // 2. Yönlü Işık (Güneş / Ana pencere ışığı - Gölgeler için)
+            const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
+            dirLight.position.set(5, 10, 5);
+            dirLight.castShadow = true;
+            // Gölge haritası ayarları (kalite)
+            dirLight.shadow.mapSize.width = 2048;
+            dirLight.shadow.mapSize.height = 2048;
+            dirLight.shadow.camera.near = 0.5;
+            dirLight.shadow.camera.far = 25;
+            dirLight.shadow.camera.left = -10;
+            dirLight.shadow.camera.right = 10;
+            dirLight.shadow.camera.top = 10;
+            dirLight.shadow.camera.bottom = -10;
+            dirLight.shadow.bias = -0.001;
+            scene.add(dirLight);
+
+            // -- Oda Ortamını Kur --
+            setupEnvironment();
+
+            // -- Seçim Yardımcısını (BoxHelper) Kur --
+            selectionHelper = new THREE.BoxHelper(undefined, 0xffff00); // Sarı seçim kutusu
+            selectionHelper.visible = false;
+            scene.add(selectionHelper);
+
+            // -- Olay Dinleyicileri (Event Listeners) --
+            setupEventListeners();
+        }
+
+        /* ==========================================================
+           3. ORTAM OLUŞTURMA (Zemin, Izgara, Duvarlar)
+           ========================================================== */
+        function setupEnvironment() {
+            // 1. Zemin (Floor)
+            const floorGeometry = new THREE.PlaneGeometry(20, 20);
+            const floorMaterial = new THREE.MeshStandardMaterial({ 
+                color: '#e0e0e0',
+                roughness: 0.8,
+                metalness: 0.2
+            });
+            floor = new THREE.Mesh(floorGeometry, floorMaterial);
+            floor.rotation.x = -Math.PI / 2; // Yatay konuma getir
+            floor.receiveShadow = true;
+            scene.add(floor);
+
+            // 2. Izgara (Grid Helper) - Referans için
+            const gridHelper = new THREE.GridHelper(20, 20, 0x000000, 0x000000);
+            gridHelper.material.opacity = 0.1;
+            gridHelper.material.transparent = true;
+            scene.add(gridHelper);
+
+            // 3. Duvarlar (Kesişen iki duvar)
+            const wallMaterial = new THREE.MeshStandardMaterial({ color: '#f5f5dc' }); // Bej duvar
+            
+            // Sol Duvar
+            const wall1Geo = new THREE.BoxGeometry(20, 5, 0.2);
+            const wall1 = new THREE.Mesh(wall1Geo, wallMaterial);
+            wall1.position.set(0, 2.5, -10.1);
+            wall1.castShadow = true;
+            wall1.receiveShadow = true;
+            scene.add(wall1);
+            walls.push(wall1);
+
+            // Sağ Duvar
+            const wall2Geo = new THREE.BoxGeometry(0.2, 5, 20);
+            const wall2 = new THREE.Mesh(wall2Geo, wallMaterial);
+            wall2.position.set(-10.1, 2.5, 0);
+            wall2.castShadow = true;
+            wall2.receiveShadow = true;
+            scene.add(wall2);
+            walls.push(wall2);
+        }
+
+        /* ==========================================================
+           4. EŞYA ÜRETİCİSİ (FACTORY) - MODÜLER YAPI
+           ========================================================== */
+        // Bu yapı, sonradan kendi GLTF modellerinizi yüklemek istediğinizde
+        // sadece bu fonksiyonun içini değiştirerek entegrasyon yapmanızı sağlar.
+        function createFurniture(type, colorHex, position) {
+            const group = new THREE.Group();
+            group.userData.isFurniture = true; // Raycaster ile yakalamak için işaretliyoruz
+            
+            const material = new THREE.MeshStandardMaterial({ 
+                color: colorHex, 
+                roughness: 0.6, 
+                metalness: 0.1 
+            });
+
+            // Geometriler oluşturulduğunda merkeze göre oluşturulur.
+            // İşlemleri kolaylaştırmak için eşyaların altını Y=0 hizasına getiriyoruz.
+            
+            if (type === 'masa') {
+                // Masa Tablası
+                const top = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.05, 1), material);
+                top.position.y = 0.75;
+                top.castShadow = true;
+                top.receiveShadow = true;
+                group.add(top);
+
+                // Masa Bacakları
+                const legGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.75);
+                const positions = [
+                    [-0.7, -0.4], [0.7, -0.4], [-0.7, 0.4], [0.7, 0.4]
+                ];
+                positions.forEach(pos => {
+                    const leg = new THREE.Mesh(legGeo, material);
+                    leg.position.set(pos[0], 0.75/2, pos[1]);
+                    leg.castShadow = true;
+                    group.add(leg);
+                });
+            } 
+            else if (type === 'sandalye') {
+                // Oturak
+                const seat = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.05, 0.5), material);
+                seat.position.y = 0.45;
+                seat.castShadow = true;
+                seat.receiveShadow = true;
+                group.add(seat);
+
+                // Bacaklar
+                const legGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.45);
+                const pos = [[-0.2, -0.2], [0.2, -0.2], [-0.2, 0.2], [0.2, 0.2]];
+                pos.forEach(p => {
+                    const leg = new THREE.Mesh(legGeo, material);
+                    leg.position.set(p[0], 0.45/2, p[1]);
+                    leg.castShadow = true;
+                    group.add(leg);
+                });
+
+                // Sırtlık
+                const backrest = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.4, 0.05), material);
+                backrest.position.set(0, 0.65, -0.225);
+                backrest.castShadow = true;
+                group.add(backrest);
+            }
+            else if (type === 'yatak') {
+                // İskelet/Baza
+                const base = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.2, 2.1), material);
+                base.position.y = 0.1;
+                base.castShadow = true;
+                base.receiveShadow = true;
+                group.add(base);
+
+                // Yatak Süngeri (Farklı renk - Beyaz/Gri)
+                const mattressMat = new THREE.MeshStandardMaterial({ color: '#f0f0f0' });
+                const mattress = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.15, 2), mattressMat);
+                mattress.position.y = 0.275;
+                mattress.castShadow = true;
+                mattress.receiveShadow = true;
+                group.add(mattress);
+
+                // Yastık
+                const pillow = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.1, 0.4), mattressMat);
+                pillow.position.set(0, 0.4, -0.7);
+                pillow.castShadow = true;
+                group.add(pillow);
+            }
+            else if (type === 'dolap') {
+                // Ana Gövde
+                const body = new THREE.Mesh(new THREE.BoxGeometry(1.2, 2.2, 0.6), material);
+                body.position.y = 1.1;
+                body.castShadow = true;
+                body.receiveShadow = true;
+                group.add(body);
+
+                // Kapak çizgisi (Siyah detay)
+                const doorLineMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+                const doorLine = new THREE.Mesh(new THREE.BoxGeometry(0.02, 2.1, 0.61), doorLineMat);
+                doorLine.position.set(0, 1.1, 0);
+                group.add(doorLine);
+            }
+
+            // Objeyi tıklanan noktaya yerleştir
+            if(position) {
+                group.position.copy(position);
+            }
+
+            // Sahneye ve takip dizisine ekle
+            scene.add(group);
+            furnitureArray.push(group);
+            
+            // Yerleştirilen objeyi otomatik seç
+            selectObject(group);
+        }
+
+        /* ==========================================================
+           5. ETKİLEŞİM VE RAYCASTING (Fare/Dokunma Olayları)
+           ========================================================== */
+        
+        function setupEventListeners() {
+            // --- UI Olayları ---
+            toolBtns.forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    toolBtns.forEach(b => b.classList.remove('active'));
+                    e.target.classList.add('active');
+                    currentType = e.target.dataset.type;
+                    deselectObject(); // Yeni alet seçilince mevcut seçimi bırak
+                });
+            });
+
+            colorPicker.addEventListener('input', (e) => {
+                currentColor = e.target.value;
+                // Eğer seçili bir obje varsa, rengini anında değiştir
+                if (selectedObject) {
+                    selectedObject.children.forEach(child => {
+                        // Sadece malzemenin kendi rengi olanları değiştir (Yatak süngeri vs hariç tutulabilir ama basitlik için hepsine uyguluyoruz)
+                        if (child.material && child.material.color && child.geometry.type !== 'CylinderGeometry') {
+                             child.material.color.set(currentColor);
+                        }
+                    });
+                }
+            });
+
+            clearBtn.addEventListener('click', () => {
+                if(confirm('Tüm sahneyi temizlemek istediğinize emin misiniz?')) {
+                    furnitureArray.forEach(obj => {
+                        scene.remove(obj);
+                        // Bellek temizliği (Geometri ve materyalleri dispose et)
+                        obj.traverse((child) => {
+                            if (child.isMesh) {
+                                child.geometry.dispose();
+                                child.material.dispose();
+                            }
+                        });
+                    });
+                    furnitureArray = [];
+                    deselectObject();
+                }
+            });
+
+            deleteBtn.addEventListener('click', () => {
+                if(selectedObject) {
+                    scene.remove(selectedObject);
+                    furnitureArray = furnitureArray.filter(obj => obj !== selectedObject);
+                    selectedObject.traverse((child) => {
+                        if (child.isMesh) {
+                            child.geometry.dispose();
+                            child.material.dispose();
+                        }
+                    });
+                    deselectObject();
+                }
+            });
+
+            // --- 3D Etkileşim Olayları ---
+            const container = renderer.domElement;
+            container.addEventListener('pointerdown', onPointerDown);
+            container.addEventListener('pointermove', onPointerMove);
+            window.addEventListener('pointerup', onPointerUp); // Pencereye ekliyoruz ki fare dışarı çıksa da yakalasın
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        // Fare/Dokunma Tıklaması Başladığında
+        function onPointerDown(event) {
+            // UI üzerine tıklandıysa yoksay
+            if(event.target !== renderer.domElement) return;
+
+            // Farenin NDC (-1 ile +1 arası) koordinatlarını hesapla
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+
+            raycaster.setFromCamera(mouse, camera);
+
+            // 1. Önce sahnedeki eşyaları kontrol et (Seçme / Taşıma başlatma)
+            // children true ile Group içindeki Mesh'leri tarıyoruz
+            const intersects = raycaster.intersectObjects(furnitureArray, true);
+
+            if (intersects.length > 0) {
+                // Tıklanan Mesh'in bağlı olduğu ana Group objesini bul
+                let object = intersects[0].object;
+                while (object.parent && !object.userData.isFurniture) {
+                    object = object.parent;
+                }
+
+                // Sürükleme işlemini başlat
+                controls.enabled = false; // Kamerayı sabitle
+                draggedObject = object;
+                selectObject(object);
+
+                // Sürüklerken objenin merkezinden ne kadar uzaktan tuttuğumuzu hesapla
+                if (raycaster.ray.intersectPlane(dragPlane, planeIntersect)) {
+                    dragOffset.copy(planeIntersect).sub(object.position);
+                }
+            } 
+            else {
+                // 2. Eğer eşyaya tıklanmadıysa, zemine tıklandı mı kontrol et (Yeni eşya ekleme)
+                const floorIntersect = raycaster.intersectObject(floor);
+                if (floorIntersect.length > 0) {
+                    // Zemine tıklandığında yeni objeyi yarat
+                    createFurniture(currentType, currentColor, floorIntersect[0].point);
+                } else {
+                    // Boşluğa tıklandıysa seçimi kaldır
+                    deselectObject();
+                }
+            }
+        }
+
+        // Fare/Dokunma Sürüklendiğinde
+        function onPointerMove(event) {
+            if (!draggedObject) return;
+
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+
+            raycaster.setFromCamera(mouse, camera);
+
+            // Farenin Zemin (Y=0) düzlemini kestiği noktayı bul
+            if (raycaster.ray.intersectPlane(dragPlane, planeIntersect)) {
+                // Objenin yeni pozisyonunu ata (ilk tutulan offseti çıkararak)
+                const newPos = planeIntersect.sub(dragOffset);
+                
+                // Objeyi sürüklerken BoxHelper'ın da güncellenmesi gerek
+                draggedObject.position.set(newPos.x, draggedObject.position.y, newPos.z);
+                selectionHelper.update();
+            }
+        }
+
+        // Fare/Dokunma Bırakıldığında
+        function onPointerUp() {
+            if (draggedObject) {
+                draggedObject = null;
+                controls.enabled = true; // Kamera hareketlerini geri aç
+            }
+        }
+
+        /* ==========================================================
+           6. YARDIMCI FONKSİYONLAR (Seçim ve Boyutlandırma)
+           ========================================================== */
+        
+        function selectObject(object) {
+            selectedObject = object;
+            // BoxHelper'ı objeye ata ve görünür yap
+            selectionHelper.setFromObject(object);
+            selectionHelper.visible = true;
+            deleteBtn.style.display = 'block'; // Sil butonunu göster
+        }
+
+        function deselectObject() {
+            selectedObject = null;
+            selectionHelper.visible = false;
+            deleteBtn.style.display = 'none'; // Sil butonunu gizle
+        }
+
+        // Pencere boyutu değiştiğinde
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        /* ==========================================================
+           7. ANİMASYON DÖNGÜSÜ (RENDER LOOP)
+           ========================================================== */
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // OrbitControls sönümleme (damping) için update edilmeli
+            controls.update();
+            
+            // Seçim kutusunu objeyle eşzamanlı tut
+            if (selectedObject && selectionHelper.visible) {
+                selectionHelper.update();
+            }
+
+            renderer.render(scene, camera);
+        }
+    </script>
+</body>
+</html>
