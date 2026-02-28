@@ -2,7 +2,7 @@
 <html lang="tr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>3D İç Mimarlık Prototipi</title>
     <style>
         /* =========================================
@@ -14,6 +14,8 @@
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
             background-color: #1a1a1a;
             user-select: none; /* Metin seçimini engelle (sürüklerken sorun olmaması için) */
+            touch-action: none; /* Mobilde sayfayı kaydırmayı/yakınlaştırmayı kesinlikle engelle */
+            -webkit-touch-callout: none;
         }
 
         #canvas-container {
@@ -30,8 +32,10 @@
             top: 20px;
             left: 20px;
             width: 320px;
+            max-width: calc(100vw - 40px); /* Mobilde taşmayı önle */
+            max-height: calc(100vh - 40px);
+            overflow-y: auto; /* İçerik sığmazsa kaydır */
             padding: 20px;
-            border-radius: 16px;
             /* Glassmorphism Ayarları */
             background: rgba(255, 255, 255, 0.15);
             backdrop-filter: blur(12px);
@@ -77,6 +81,8 @@
             cursor: pointer;
             transition: all 0.3s ease;
             font-weight: 500;
+            /* Dokunmatik hedefleri belirginleştir */
+            min-height: 40px; 
         }
 
         button:hover {
@@ -102,7 +108,7 @@
         input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
         input[type="color"]::-webkit-color-swatch { border: 1px solid rgba(255,255,255,0.5); border-radius: 8px; }
 
-        /* Tehlike Butonu (Temizle) */
+        /* Buton Renkleri */
         #clear-btn {
             width: 100%;
             background: rgba(244, 67, 54, 0.4);
@@ -110,6 +116,15 @@
             margin-top: 10px;
         }
         #clear-btn:hover { background: rgba(244, 67, 54, 0.6); }
+
+        #add-room-btn {
+            width: 100%;
+            background: rgba(33, 150, 243, 0.4);
+            border-color: rgba(33, 150, 243, 0.6);
+            margin-bottom: 15px;
+            font-size: 1rem;
+        }
+        #add-room-btn:hover { background: rgba(33, 150, 243, 0.6); }
 
         .instructions {
             margin-top: 15px;
@@ -126,10 +141,46 @@
             background: rgba(255, 152, 0, 0.4);
             border-color: rgba(255, 152, 0, 0.6);
             margin-top: 10px;
-            display: none; /* Sadece bir obje seçiliyken görünür olacak */
+            display: none;
         }
         #delete-btn:hover { background: rgba(255, 152, 0, 0.6); }
 
+        /* =========================================
+           MOBİL UYUM (Medya Sorguları)
+           ========================================= */
+        @media (max-width: 600px) {
+            #ui-panel {
+                top: 10px;
+                left: 10px;
+                width: calc(100vw - 20px); /* Kenarlardan boşluk bırakıp tam genişlik yap */
+                padding: 12px;
+                box-sizing: border-box;
+            }
+            
+            h1 {
+                font-size: 1.1rem;
+                margin-bottom: 10px;
+            }
+
+            .tools-grid {
+                /* Butonları 3 sütunlu daha sıkı bir yapıya geçir */
+                grid-template-columns: repeat(3, 1fr);
+                gap: 6px;
+            }
+            
+            button {
+                padding: 8px 4px;
+                font-size: 0.85rem;
+            }
+
+            .control-group {
+                margin-bottom: 10px;
+            }
+
+            .instructions {
+                display: none; /* Mobilde çalışma alanını daraltmamak için gizle */
+            }
+        }
     </style>
 </head>
 <body>
@@ -138,10 +189,13 @@
     <div id="ui-panel">
         <h1>3D Ev Tasarımı</h1>
         
+        <button id="add-room-btn">🏠 Yeni Oda Ekle</button>
+
         <div class="control-group">
-            <label>Eşya Tipi Seçin:</label>
+            <label>Araçlar & Eşyalar:</label>
             <div class="tools-grid">
-                <button class="tool-btn active" data-type="masa">Masa</button>
+                <button class="tool-btn active" data-type="select">👆 Seç / Boya</button>
+                <button class="tool-btn" data-type="masa">Masa</button>
                 <button class="tool-btn" data-type="sandalye">Sandalye</button>
                 <button class="tool-btn" data-type="yatak">Yatak</button>
                 <button class="tool-btn" data-type="dolap">Dolap</button>
@@ -149,7 +203,7 @@
         </div>
 
         <div class="control-group">
-            <label>Eşya Rengi:</label>
+            <label>Seçili Öğe Rengi:</label>
             <input type="color" id="color-picker" value="#8b5a2b">
         </div>
 
@@ -185,11 +239,12 @@
            1. DEĞİŞKENLER VE DURUM (STATE) YÖNETİMİ
            ========================================================== */
         let scene, camera, renderer, controls;
-        let floor, walls = [];
+        let floors = [], walls = [];
         let furnitureArray = []; // Sahnede bulunan eşyaların listesi (Raycaster için)
+        let roomsCount = 0; // Eklenen oda sayısı
         
         // Etkileşim durumları
-        let currentType = 'masa';
+        let currentType = 'select'; // Varsayılan olarak Seçme/Boyama modu
         let currentColor = '#8b5a2b';
         let selectedObject = null;
         let draggedObject = null;
@@ -208,6 +263,7 @@
         const colorPicker = document.getElementById('color-picker');
         const clearBtn = document.getElementById('clear-btn');
         const deleteBtn = document.getElementById('delete-btn');
+        const addRoomBtn = document.getElementById('add-room-btn');
 
         /* ==========================================================
            2. BAŞLATMA (INITIALIZATION)
@@ -261,7 +317,7 @@
             scene.add(dirLight);
 
             // -- Oda Ortamını Kur --
-            setupEnvironment();
+            addRoom(); // İlk odayı oluştur
 
             // -- Seçim Yardımcısını (BoxHelper) Kur --
             selectionHelper = new THREE.BoxHelper(undefined, 0xffff00); // Sarı seçim kutusu
@@ -275,45 +331,65 @@
         /* ==========================================================
            3. ORTAM OLUŞTURMA (Zemin, Izgara, Duvarlar)
            ========================================================== */
-        function setupEnvironment() {
-            // 1. Zemin (Floor)
-            const floorGeometry = new THREE.PlaneGeometry(20, 20);
-            const floorMaterial = new THREE.MeshStandardMaterial({ 
-                color: '#e0e0e0',
-                roughness: 0.8,
-                metalness: 0.2
-            });
-            floor = new THREE.Mesh(floorGeometry, floorMaterial);
-            floor.rotation.x = -Math.PI / 2; // Yatay konuma getir
-            floor.receiveShadow = true;
-            scene.add(floor);
+        function addRoom() {
+            const roomSize = 10;
+            const wallHeight = 3;
+            const wallThickness = 0.2;
+            
+            // Yeni odaları yan yana dizmek için X ekseninde konum hesapla
+            const offsetX = roomsCount * (roomSize + 2); 
+            const offsetZ = 0;
 
-            // 2. Izgara (Grid Helper) - Referans için
-            const gridHelper = new THREE.GridHelper(20, 20, 0x000000, 0x000000);
-            gridHelper.material.opacity = 0.1;
+            // 1. Zemin (Floor)
+            const floorGeometry = new THREE.PlaneGeometry(roomSize, roomSize);
+            const floorMaterial = new THREE.MeshStandardMaterial({ 
+                color: '#d2a679', // Sıcak parke/ahşap rengi
+                roughness: 0.8,
+                metalness: 0.1
+            });
+            const floor = new THREE.Mesh(floorGeometry, floorMaterial);
+            floor.rotation.x = -Math.PI / 2; // Yatay konuma getir
+            floor.position.set(offsetX, 0, offsetZ);
+            floor.receiveShadow = true;
+            floor.userData = { type: 'floor' }; // Raycaster için özel etiket
+            scene.add(floor);
+            floors.push(floor);
+
+            // 2. Izgara (Zemine fayans veya parke derinliği hissi vermek için)
+            const gridHelper = new THREE.GridHelper(roomSize, 10, 0x000000, 0x000000);
+            gridHelper.position.set(offsetX, 0.01, offsetZ);
+            gridHelper.material.opacity = 0.15;
             gridHelper.material.transparent = true;
             scene.add(gridHelper);
 
-            // 3. Duvarlar (Kesişen iki duvar)
-            const wallMaterial = new THREE.MeshStandardMaterial({ color: '#f5f5dc' }); // Bej duvar
-            
-            // Sol Duvar
-            const wall1Geo = new THREE.BoxGeometry(20, 5, 0.2);
-            const wall1 = new THREE.Mesh(wall1Geo, wallMaterial);
-            wall1.position.set(0, 2.5, -10.1);
-            wall1.castShadow = true;
-            wall1.receiveShadow = true;
-            scene.add(wall1);
-            walls.push(wall1);
+            // 3. Duvar Üretici Fonksiyon
+            const createWall = (x, z, width, depth) => {
+                const wallGeo = new THREE.BoxGeometry(width, wallHeight, depth);
+                const wallMat = new THREE.MeshStandardMaterial({ color: '#f5f5f0' }); // Kirli beyaz duvar
+                const wall = new THREE.Mesh(wallGeo, wallMat);
+                wall.position.set(x, wallHeight / 2, z);
+                wall.castShadow = true;
+                wall.receiveShadow = true;
+                wall.userData = { type: 'wall' }; // Raycaster için etiket
+                
+                // Eve benzemesi için ekstra mimari detay: Süpürgelik
+                const skirtGeo = new THREE.BoxGeometry(width + (width > depth ? 0 : 0.05), 0.15, depth + (depth > width ? 0 : 0.05));
+                const skirtMat = new THREE.MeshStandardMaterial({ color: '#4a3b2c' });
+                const skirt = new THREE.Mesh(skirtGeo, skirtMat);
+                skirt.position.set(0, -wallHeight/2 + 0.075, 0);
+                wall.add(skirt);
 
-            // Sağ Duvar
-            const wall2Geo = new THREE.BoxGeometry(0.2, 5, 20);
-            const wall2 = new THREE.Mesh(wall2Geo, wallMaterial);
-            wall2.position.set(-10.1, 2.5, 0);
-            wall2.castShadow = true;
-            wall2.receiveShadow = true;
-            scene.add(wall2);
-            walls.push(wall2);
+                scene.add(wall);
+                walls.push(wall);
+            };
+
+            // Odayı kapalı bir alan haline getiren 4 duvar
+            createWall(offsetX, offsetZ - roomSize/2 - wallThickness/2, roomSize + wallThickness*2, wallThickness); // Kuzey
+            createWall(offsetX, offsetZ + roomSize/2 + wallThickness/2, roomSize + wallThickness*2, wallThickness); // Güney
+            createWall(offsetX + roomSize/2 + wallThickness/2, offsetZ, wallThickness, roomSize); // Doğu
+            createWall(offsetX - roomSize/2 - wallThickness/2, offsetZ, wallThickness, roomSize); // Batı
+
+            roomsCount++;
         }
 
         /* ==========================================================
@@ -434,6 +510,10 @@
         
         function setupEventListeners() {
             // --- UI Olayları ---
+            addRoomBtn.addEventListener('click', () => {
+                addRoom();
+            });
+
             toolBtns.forEach(btn => {
                 btn.addEventListener('click', (e) => {
                     toolBtns.forEach(b => b.classList.remove('active'));
@@ -445,14 +525,19 @@
 
             colorPicker.addEventListener('input', (e) => {
                 currentColor = e.target.value;
-                // Eğer seçili bir obje varsa, rengini anında değiştir
+                // Eğer seçili bir obje varsa, türüne göre rengini değiştir
                 if (selectedObject) {
-                    selectedObject.children.forEach(child => {
-                        // Sadece malzemenin kendi rengi olanları değiştir (Yatak süngeri vs hariç tutulabilir ama basitlik için hepsine uyguluyoruz)
-                        if (child.material && child.material.color && child.geometry.type !== 'CylinderGeometry') {
-                             child.material.color.set(currentColor);
-                        }
-                    });
+                    if (selectedObject.userData.type === 'floor' || selectedObject.userData.type === 'wall') {
+                        // Duvar veya zemin boyama
+                        selectedObject.material.color.set(currentColor);
+                    } else if (selectedObject.userData.isFurniture) {
+                        // Eşya boyama
+                        selectedObject.children.forEach(child => {
+                            if (child.material && child.material.color && child.geometry.type !== 'CylinderGeometry') {
+                                 child.material.color.set(currentColor);
+                            }
+                        });
+                    }
                 }
             });
 
@@ -506,37 +591,53 @@
 
             raycaster.setFromCamera(mouse, camera);
 
-            // 1. Önce sahnedeki eşyaları kontrol et (Seçme / Taşıma başlatma)
-            // children true ile Group içindeki Mesh'leri tarıyoruz
-            const intersects = raycaster.intersectObjects(furnitureArray, true);
+            // Sahnedeki tüm etkileşimli objeleri kontrol et
+            const interactables = [...furnitureArray, ...walls, ...floors];
+            const intersects = raycaster.intersectObjects(interactables, true);
 
             if (intersects.length > 0) {
-                // Tıklanan Mesh'in bağlı olduğu ana Group objesini bul
+                // Tıklanan asıl objenin kök grubunu/meshini bul
                 let object = intersects[0].object;
-                while (object.parent && !object.userData.isFurniture) {
+                while (object.parent && object.parent.type !== 'Scene' && !object.userData.isFurniture && !object.userData.type) {
                     object = object.parent;
                 }
 
-                // Sürükleme işlemini başlat
-                controls.enabled = false; // Kamerayı sabitle
-                draggedObject = object;
-                selectObject(object);
+                if (currentType === 'select') {
+                    // SEÇME VE BOYAMA MODU
+                    selectObject(object);
 
-                // Sürüklerken objenin merkezinden ne kadar uzaktan tuttuğumuzu hesapla
-                if (raycaster.ray.intersectPlane(dragPlane, planeIntersect)) {
-                    dragOffset.copy(planeIntersect).sub(object.position);
+                    // Renk seçiciyi seçilen objenin mevcut rengine göre güncelle
+                    let hexColor = '#ffffff';
+                    if (object.userData.type === 'floor' || object.userData.type === 'wall') {
+                        hexColor = '#' + object.material.color.getHexString();
+                    } else if (object.userData.isFurniture) {
+                        const firstMesh = object.children.find(c => c.isMesh);
+                        if (firstMesh) hexColor = '#' + firstMesh.material.color.getHexString();
+                    }
+                    colorPicker.value = hexColor;
+                    currentColor = hexColor;
+
+                    // Sadece eşyalar sürüklenebilir, duvar ve zemin sabit kalır
+                    if (object.userData.isFurniture) {
+                        controls.enabled = false; // Kamerayı sabitle
+                        draggedObject = object;
+                        if (raycaster.ray.intersectPlane(dragPlane, planeIntersect)) {
+                            dragOffset.copy(planeIntersect).sub(object.position);
+                        }
+                    }
+                } else {
+                    // EŞYA EKLEME MODU
+                    if (object.userData.type === 'floor') {
+                        // Sadece zemine tıklanarak eşya eklenebilir
+                        createFurniture(currentType, currentColor, intersects[0].point);
+                    } else {
+                        deselectObject();
+                    }
                 }
             } 
             else {
-                // 2. Eğer eşyaya tıklanmadıysa, zemine tıklandı mı kontrol et (Yeni eşya ekleme)
-                const floorIntersect = raycaster.intersectObject(floor);
-                if (floorIntersect.length > 0) {
-                    // Zemine tıklandığında yeni objeyi yarat
-                    createFurniture(currentType, currentColor, floorIntersect[0].point);
-                } else {
-                    // Boşluğa tıklandıysa seçimi kaldır
-                    deselectObject();
-                }
+                // Boşluğa tıklandıysa seçimi kaldır
+                deselectObject();
             }
         }
 
